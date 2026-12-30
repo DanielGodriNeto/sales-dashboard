@@ -2,7 +2,7 @@
 
 A local-first Streamlit sales dashboard for small businesses. Upload messy order CSV exports from spreadsheets, POS tools, or marketplaces; validate and clean every row with full rejection reporting; store valid orders idempotently in SQLite; and inspect period-over-period KPIs without spreadsheet formula errors.
 
-<!-- screenshot -->
+![Sales dashboard with demo data](docs/screenshot.png)
 
 ## What It Solves
 
