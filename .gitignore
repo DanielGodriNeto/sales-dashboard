@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.codegraph/
+.env*
+!.env.example
+data/
+out/
+*.db
+*.db-*
+*.sqlite*
