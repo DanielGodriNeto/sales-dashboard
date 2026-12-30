@@ -103,7 +103,7 @@ All modules live under `src/sales_dashboard/`, use strict typing without `Any`, 
   - `previous_period(start_date: date, end_date: date) -> tuple[date, date]` — equal-length window ending the day before `start_date`; raises `ValueError` if `start_date > end_date`.
   - `compute_period_metrics(orders: Sequence[Order]) -> PeriodMetrics` — `revenue_cents`, `orders_count`, and `aov_cents` cover `status == "completed"` only (`aov_cents = round(revenue_cents / orders_count)` or `0` when empty); `returns_count` and `returned_cents` cover `status == "returned"`.
   - `compute_comparison(orders: Sequence[Order], filters: FilterParams) -> ComparisonMetrics`
-  - `compute_daily_revenue(orders: Sequence[Order]) -> list[DailyRevenue]` — `status == "completed"` only, so series sum equals KPI `revenue_cents`.
+  - `compute_revenue_series(orders: Sequence[Order], start_date: date, end_date: date) -> tuple[list[DailyRevenue], Literal["Daily", "Weekly"]]` — `status == "completed"` only, fills missing buckets with zero (daily up to 45 days, Monday-aligned weekly beyond 45 days), so series sum equals KPI `revenue_cents`.
   - `compute_top_products(orders: Sequence[Order], limit: int = 10) -> list[TopProduct]` — `status == "completed"` only, ordered by `revenue_cents` desc then `product` asc, so uncapped sum equals KPI `revenue_cents`.
   - `format_money(cents: int, currency_code: str) -> str`
   - `sanitize_csv_cell(value: str) -> str` — prefixes cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r` with `'`.
