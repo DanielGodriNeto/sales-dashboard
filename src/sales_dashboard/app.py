@@ -390,3 +390,214 @@ def _render_revenue_chart(
         st.caption("No completed orders in the selected period.")
         return
     st.altair_chart(chart, width="stretch")
+
+
+def _build_top_products_chart(orders: Sequence[Order], currency_code: str) -> alt.Chart | None:
+    """Build horizontal Altair bar chart for top completed products by revenue."""
+    products = compute_top_products(orders, limit=10)
+    if not products:
+        return None
+
+    name_counts = Counter(item.product for item in products)
+    df = pd.DataFrame(
+        [
+            {
+                "Label": (
+                    f"{item.product} ({item.category})"
+                    if name_counts[item.product] > 1
+                    else item.product
+                ),
+                "Product": item.product,
+                "Category": item.category,
+                "Revenue": item.revenue_cents / 100.0,
+                "Units": item.units_sold,
+                "Formatted": format_money(item.revenue_cents, currency_code),
+            }
+            for item in products
+        ]
+    )
+    return (
+        alt.Chart(df)
+        .mark_bar(color=_ACCENT_COLOR, cornerRadiusEnd=3)
+        .encode(
+            x=alt.X(
+                "Revenue:Q",
+                title=f"Revenue ({currency_code})",
+                axis=alt.Axis(
+                    gridColor=_GRID_COLOR,
+                    labelColor=_TEXT_COLOR,
+                    titleColor=_TEXT_COLOR,
+                ),
+            ),
+            y=alt.Y(
+                "Label:N",
+                sort="-x",
+                title=None,
+                axis=alt.Axis(labelColor=_TEXT_COLOR, labelLimit=200),
+            ),
+            tooltip=[
+                alt.Tooltip("Product:N", title="Product"),
+                alt.Tooltip("Category:N", title="Category"),
+                alt.Tooltip("Formatted:N", title="Revenue"),
+                alt.Tooltip("Units:Q", title="Units sold"),
+            ],
+        )
+        .properties(height=280)
+        .configure_view(strokeWidth=0)
+    )
+
+
+def _render_top_products_chart(orders: Sequence[Order], currency_code: str) -> None:
+    """Render top completed products by revenue as a horizontal Altair bar chart."""
+    st.subheader("Top Products")
+    chart = _build_top_products_chart(orders, currency_code)
+    if chart is None:
+        st.caption("No completed product sales in the selected period.")
+        return
+    st.altair_chart(chart, width="stretch")
+
+
+def _render_orders_table(orders: Sequence[Order], currency_code: str) -> None:
+    """Render the filtered orders table and a formula-safe CSV download button."""
+    header_col, action_col = st.columns([3, 1], vertical_alignment="center")
+    with header_col:
+        st.subheader("Orders")
+    with action_col:
+        csv_bytes = orders_to_csv_bytes(orders, currency_code=currency_code)
+        st.download_button(
+            label="Download CSV",
+            data=csv_bytes,
+            file_name="sales_orders_export.csv",
+            mime="text/csv",
+            width="stretch",
+        )
+
+    st.markdown("<div style='height: 0.75rem;'></div>", unsafe_allow_html=True)
+
+    money_format = _NUMBER_FORMATS.get(currency_code.upper(), f"{currency_code.upper()} %.2f")
+    table_df = pd.DataFrame(
+        [
+            {
+                "Order ID": order.order_id,
+                "Date": order.order_date.isoformat(),
+                "Product": order.product,
+                "Category": order.category,
+                "Channel": order.channel,
+                "Qty": order.quantity,
+                "Unit Price": order.unit_price_cents / 100.0,
+                "Total": order.total_cents / 100.0,
+                "Status": order.status,
+            }
+            for order in orders
+        ]
+    )
+    st.dataframe(
+        table_df,
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "Unit Price": st.column_config.NumberColumn("Unit Price", format=money_format),
+            "Total": st.column_config.NumberColumn("Total", format=money_format),
+        },
+    )
+
+
+def _render_empty_state() -> None:
+    """Show onboarding guidance when the database contains no orders."""
+    st.markdown(
+        "<div style='background-color: #F2EFE9; border-left: 4px solid #1F513B; "
+        "border-radius: 4px; padding: 0.9rem 1rem; margin-bottom: 1rem;'>"
+        "No orders imported yet. Upload a CSV export in the sidebar and click "
+        "<strong>Import CSV</strong>, or click <strong>Load demo data</strong> "
+        "to explore with fictional sample orders."
+        "</div>",
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        "**Expected CSV columns:** " + ", ".join(f"`{col}`" for col in REQUIRED_COLUMNS) + "\n\n"
+        "Invalid rows are never silently dropped. Each rejected row is recorded with its "
+        "file line number and reason. Re-importing an existing `order_id` skips the duplicate "
+        "and preserves the first valid record."
+    )
+
+
+def main() -> None:
+    """Entry point for the Streamlit dashboard application."""
+    st.set_page_config(page_title="Sales Dashboard", layout="wide")
+    st.markdown(_TABULAR_CSS, unsafe_allow_html=True)
+
+    try:
+        config = load_config()
+    except ValueError as exc:
+        st.title("Sales Dashboard")
+        st.error(f"Configuration error: {exc}")
+        return
+
+    st.title("Sales Dashboard")
+    st.caption(
+        f"Track revenue, orders, and returns from your CSV exports "
+        f"with automatic error checking ({config.currency_code})."
+    )
+
+    try:
+        conn = connect(config.db_path)
+    except (OSError, sqlite3.Error):
+        st.error(
+            "Could not open the local database. Check SALES_DASHBOARD_DB_PATH and permissions."
+        )
+        return
+
+    try:
+        with conn:
+            init_schema(conn)
+        _render_sidebar_import(conn, config)
+        all_orders = load_orders(conn)
+        latest_import = load_latest_import(conn)
+        rejected_rows = (
+            load_rejected_rows(
+                conn, import_id=latest_import.import_id, limit=_MAX_DISPLAYED_REJECTED_ROWS
+            )
+            if latest_import is not None and latest_import.rejected_count > 0
+            else []
+        )
+    except sqlite3.Error:
+        st.error(
+            "A database error occurred while reading or importing orders. "
+            "No incomplete changes were saved."
+        )
+        return
+    finally:
+        conn.close()
+
+    _render_quality_banner(latest_import, rejected_rows)
+
+    if not all_orders:
+        _render_empty_state()
+        return
+
+    filters = _render_sidebar_filters(all_orders)
+    filtered_orders = filter_orders(all_orders, filters)
+
+    if not filtered_orders:
+        st.info("No orders match these filters. Adjust the date range, category, or channel.")
+        return
+
+    comparison = compute_comparison(all_orders, filters)
+    _render_kpis(comparison, config.currency_code, filters)
+
+    chart_col1, chart_col2 = st.columns(2)
+    with chart_col1:
+        _render_revenue_chart(
+            filtered_orders,
+            config.currency_code,
+            filters.start_date,
+            filters.end_date,
+        )
+    with chart_col2:
+        _render_top_products_chart(filtered_orders, config.currency_code)
+
+    _render_orders_table(filtered_orders, config.currency_code)
+
+
+if __name__ == "__main__":
+    main()
